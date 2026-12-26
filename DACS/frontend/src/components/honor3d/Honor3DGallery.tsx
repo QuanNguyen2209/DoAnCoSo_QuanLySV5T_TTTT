@@ -12,7 +12,12 @@ import CameraRig, { type CameraGoal, type WalkGoal } from "./CameraRig";
 import ConfettiBurst from "./ConfettiBurst";
 import Effects from "./Effects";
 import HonorDetailModal from "./HonorDetailModal";
+import CriterionInfoPanel from "./CriterionInfoPanel";
+import HallMiniMap, { CameraTracker, createCameraState, type QuickNavItem } from "./HallMiniMap";
+import { PILLAR_RADIUS, pillarAngle } from "./TrophyPodium";
 import { computeHallLayout, HALL, HOME_TARGET, type FrameSlot, type Vec3 } from "./hallLayout";
+import { SV5T } from "@/lib/sv5t";
+import type { InteractionCounts } from "@/components/honor/HonorInteractions";
 import {
   RotateCcw, Sparkles, Trophy, Users, Search, Play, Pause, Maximize2, Minimize2, Gauge, PartyPopper,
 } from "lucide-react";
@@ -111,9 +116,22 @@ function WallWashLights({ radius }: { radius: number }) {
   );
 }
 
-export default function Honor3DGallery({ students }: { students: HonorStudentData[] }) {
+// Điểm dừng của chế độ tham quan tự động: bục cúp → 5 trụ tiêu chí → từng gương mặt trên tường
+type TourStop = { kind: "cup" } | { kind: "pillar"; i: number } | { kind: "student"; i: number };
+
+export default function Honor3DGallery({
+  students,
+  onCountsChange,
+}: {
+  students: HonorStudentData[];
+  onCountsChange?: (studentId: number, counts: InteractionCounts) => void;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [selectedStudent, setSelectedStudent] = useState<HonorStudentData | null>(null);
+  const [activeCriterion, setActiveCriterion] = useState<number | null>(null);
+  const [navKey, setNavKey] = useState<string | null>("entrance");
+  const [tourPos, setTourPos] = useState(0);
+  const cameraState = useRef(createCameraState());
   const [searchTerm, setSearchTerm] = useState("");
   // Mặc định "Tiêu chuẩn" (chạy mượt cả trên laptop đồ hoạ tích hợp); "Chất lượng cao" bật thêm sàn gương + bloom
   const [quality, setQuality] = useState<Quality>("standard");
@@ -167,30 +185,109 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
     if (selectedSlot) setGoal({ position: selectedSlot.cameraPos, target: selectedSlot.lookAt, key: Date.now() });
   }, [selectedSlot]);
 
+  const flyTo = useCallback((position: Vec3, target: Vec3) => {
+    setAutoSpin(false);
+    setGoal({ position, target, key: Date.now() });
+  }, []);
+
   const goHome = useCallback(() => {
     setSelectedStudent(null);
+    setActiveCriterion(null);
     setTouring(false);
     setAutoSpin(true);
+    setNavKey("entrance");
     setGoal({ position: layout.homeCamera, target: HOME_TARGET, key: Date.now() });
   }, [layout.homeCamera]);
+
+  // Mở bảng giới thiệu tiêu chí + máy quay bay tới trước trụ
+  const showCriterion = useCallback((i: number) => {
+    const n = SV5T.length;
+    const idx = ((i % n) + n) % n;
+    const a = pillarAngle(idx);
+    setSelectedStudent(null);
+    setActiveCriterion(idx);
+    setNavKey(null);
+    // Đứng phía ngoài trụ nhìn vào tâm sảnh, lệch sang phải để trụ nằm nửa trái màn hình (nửa phải là bảng giới thiệu)
+    const rx = Math.cos(a) * 1.4;
+    const rz = -Math.sin(a) * 1.4;
+    flyTo(
+      [Math.sin(a) * 8.4 + rx, 2.9, Math.cos(a) * 8.4 + rz],
+      [Math.sin(a) * PILLAR_RADIUS + rx, 1.8, Math.cos(a) * PILLAR_RADIUS + rz]
+    );
+  }, [flyTo]);
+  const openCriterion = useCallback((i: number) => { setTouring(false); showCriterion(i); }, [showCriterion]);
 
   const step = useCallback(
     (dir: 1 | -1) => {
       if (filteredStudents.length === 0) return;
       const base = selectedIndex < 0 ? (dir > 0 ? -1 : 0) : selectedIndex;
       const next = (base + dir + filteredStudents.length) % filteredStudents.length;
+      setActiveCriterion(null);
+      setNavKey(null);
       setSelectedStudent(filteredStudents[next]);
     },
     [filteredStudents, selectedIndex]
   );
 
-  // Tham quan tự động: lần lượt dừng trước từng gương mặt
+  // Tham quan tự động: bục cúp → 5 trụ tiêu chí → lần lượt từng gương mặt
+  const tourStops = useMemo<TourStop[]>(
+    () => [
+      { kind: "cup" },
+      ...SV5T.map((_, i) => ({ kind: "pillar" as const, i })),
+      ...filteredStudents.map((_, i) => ({ kind: "student" as const, i })),
+    ],
+    [filteredStudents]
+  );
+  const viewCup = useCallback(() => {
+    setSelectedStudent(null);
+    setActiveCriterion(null);
+    setNavKey("cup");
+    flyTo([0, 3.3, 5.4], [0, 2.3, 0]);
+  }, [flyTo]);
   useEffect(() => {
-    if (!touring || filteredStudents.length === 0) return;
-    if (selectedIndex < 0) step(1);
-    const t = setInterval(() => step(1), TOUR_INTERVAL_MS);
+    if (!touring) return;
+    const stop = tourStops[tourPos % tourStops.length];
+    if (stop.kind === "cup") viewCup();
+    else if (stop.kind === "pillar") showCriterion(stop.i);
+    else { setActiveCriterion(null); setNavKey(null); setSelectedStudent(filteredStudents[stop.i] ?? null); }
+  }, [touring, tourPos, tourStops, viewCup, showCriterion, filteredStudents]);
+  useEffect(() => {
+    if (!touring) return;
+    const t = setInterval(() => setTourPos((p) => p + 1), TOUR_INTERVAL_MS);
     return () => clearInterval(t);
-  }, [touring, step, filteredStudents.length, selectedIndex]);
+  }, [touring]);
+  const toggleTour = () => {
+    if (touring) { setTouring(false); return; }
+    setTourPos(0);
+    setTouring(true);
+  };
+
+  // Thanh điều hướng nhanh tới từng khu trưng bày
+  const hasUpperTier = layout.slots.some((s) => s.tier === 1);
+  const navItems: QuickNavItem[] = [
+    { key: "entrance", label: "Lối vào", onClick: goHome },
+    { key: "cup", label: "Bục cúp", onClick: () => { setTouring(false); viewCup(); } },
+    {
+      key: "criteria", label: "5 tiêu chí", onClick: () => {
+        setTouring(false); setSelectedStudent(null); setActiveCriterion(null); setNavKey("criteria");
+        flyTo([0, 8.4, 6.8], [0, 1, 0]);
+      },
+    },
+    {
+      key: "wall", label: "Tường vinh danh", onClick: () => {
+        setTouring(false); setSelectedStudent(null); setActiveCriterion(null); setNavKey("wall");
+        flyTo([0, 2.7, -(layout.radius - 8.5)], [0, 2.5, -layout.radius]);
+      },
+    },
+    ...(hasUpperTier
+      ? [{
+          key: "upper", label: "Tầng 2", onClick: () => {
+            setTouring(false); setSelectedStudent(null); setActiveCriterion(null); setNavKey("upper");
+            flyTo([0, 3.9, -(layout.radius - 6.5)], [0, HALL.tierY[1], -layout.radius]);
+          },
+        }]
+      : []),
+  ].map((n) => ({ ...n, active: navKey === n.key }));
 
   // Phím tắt: ← → chuyển sinh viên, Esc về toàn cảnh
   useEffect(() => {
@@ -199,11 +296,11 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowRight") step(1);
       else if (e.key === "ArrowLeft") step(-1);
-      else if (e.key === "Escape" && selectedStudent) goHome();
+      else if (e.key === "Escape" && (selectedStudent || activeCriterion !== null)) goHome();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [step, goHome, selectedStudent]);
+  }, [step, goHome, selectedStudent, activeCriterion]);
 
   // Toàn màn hình
   useEffect(() => {
@@ -226,10 +323,16 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
   const handleFloorDoubleClick = useCallback((point: Vec3) => {
     setTouring(false);
     setAutoSpin(false);
+    setNavKey(null);
     setWalk({ point, key: Date.now() });
   }, []);
   const celebrate = useCallback(() => setBurstKey((k) => k + 1), []);
-  const handleSelect = useCallback((s: HonorStudentData) => { setTouring(false); setSelectedStudent(s); }, []);
+  const handleSelect = useCallback((s: HonorStudentData) => {
+    setTouring(false);
+    setActiveCriterion(null);
+    setNavKey(null);
+    setSelectedStudent(s);
+  }, []);
 
   const hudBtn =
     "flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl backdrop-blur-md border text-white text-xs font-semibold shadow-lg transition-all hover:scale-105"
@@ -279,7 +382,7 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
             value={searchTerm}
             onChange={(e) => { setSearchTerm(e.target.value); setSelectedStudent(null); }}
             placeholder="Tìm theo tên, MSSV, lớp, khoa..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl backdrop-blur-md text-xs text-white placeholder-slate-500 focus:outline-none"
+            className="input-dark w-full pl-9 pr-3 py-2 rounded-xl backdrop-blur-md text-xs text-white placeholder-slate-500 focus:outline-none"
             style={{
               background: "rgba(10,5,0,0.82)",
               border: "1px solid rgba(218,37,29,0.4)",
@@ -291,11 +394,16 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
       </div>
 
       {/* ── HUD phải: điều khiển ── */}
-      <div className={`absolute z-20 pointer-events-auto flex flex-wrap gap-2 left-5 top-[8.5rem] lg:left-auto lg:top-5 lg:justify-end ${selectedStudent ? "hidden lg:flex lg:right-[28.5rem]" : "lg:right-5"}`}>
+      {/* Khi đang mở bảng bên phải: chuyển nút xuống dưới ô tìm kiếm để không đè lên tiêu đề */}
+      <div className={`absolute z-20 pointer-events-auto flex flex-wrap gap-2 left-5 top-[8.5rem] ${
+        selectedStudent || activeCriterion !== null
+          ? "hidden sm:flex max-w-[calc(100%-31rem)]"
+          : "lg:left-auto lg:top-5 lg:justify-end lg:right-5"
+      }`}>
         <button onClick={goHome} className={hudBtn} title="Về toàn cảnh (Esc)">
           <RotateCcw className="w-3.5 h-3.5" style={{ color: "#FFCC00" }} /> Toàn cảnh
         </button>
-        <button onClick={() => setTouring((t) => !t)} className={hudBtn} disabled={filteredStudents.length === 0}>
+        <button onClick={toggleTour} className={hudBtn}>
           {touring ? <Pause className="w-3.5 h-3.5" style={{ color: "#FFCC00" }} /> : <Play className="w-3.5 h-3.5" style={{ color: "#FFCC00" }} />}
           {touring ? "Dừng tham quan" : "Tham quan tự động"}
         </button>
@@ -311,7 +419,7 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
       </div>
 
       {/* ── Hướng dẫn ── */}
-      <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 pointer-events-none hidden md:block">
+      <div className="absolute bottom-5 left-[13.5rem] right-5 z-20 pointer-events-none hidden 2xl:flex justify-center">
         <div className="px-5 py-2 rounded-full backdrop-blur-md border text-[11px] text-slate-400 flex items-center gap-3 shadow-lg whitespace-nowrap"
           style={{ background: "rgba(6,2,0,0.78)", borderColor: "rgba(218,37,29,0.3)" }}>
           <span className="flex items-center gap-1">
@@ -322,7 +430,7 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
           <span>•</span><span>Nhấp đúp lên sàn để đi tới</span>
           <span>•</span><span>← → chuyển sinh viên</span>
           <span>•</span>
-          <span className="font-medium" style={{ color: "#FFCC00" }}>Bấm khung ảnh xem chi tiết • Bấm cúp để ăn mừng 🎉</span>
+          <span className="font-medium" style={{ color: "#FFCC00" }}>Bấm khung ảnh xem chi tiết • Bấm trụ để xem tiêu chí • Bấm cúp để ăn mừng 🎉</span>
         </div>
       </div>
 
@@ -344,7 +452,33 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
         onClose={goHome}
         onPrev={filteredStudents.length > 1 ? () => step(-1) : undefined}
         onNext={filteredStudents.length > 1 ? () => step(1) : undefined}
+        onCountsChange={onCountsChange}
       />
+
+      {!selectedStudent && (
+        <CriterionInfoPanel
+          index={activeCriterion}
+          students={filteredStudents}
+          onClose={goHome}
+          onStep={(dir) => activeCriterion !== null && openCriterion(activeCriterion + dir)}
+          onSelectStudent={handleSelect}
+        />
+      )}
+
+      {sceneReady && (
+        <HallMiniMap
+          radius={layout.radius}
+          slots={layout.slots}
+          names={filteredStudents.map((s) => s.sinh_vien.ho_ten)}
+          selectedIndex={selectedIndex}
+          activeCriterion={activeCriterion}
+          stateRef={cameraState}
+          navItems={navItems}
+          onWalk={handleFloorDoubleClick}
+          onSelectSlot={(i) => filteredStudents[i] && handleSelect(filteredStudents[i])}
+          onSelectPillar={openCriterion}
+        />
+      )}
 
       {/* ── Cảnh 3D ── */}
       <Canvas
@@ -386,7 +520,7 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
             quality={quality}
             onFloorDoubleClick={handleFloorDoubleClick}
           />
-          <TrophyPodium onCelebrate={celebrate} />
+          <TrophyPodium onCelebrate={celebrate} onSelectCriterion={openCriterion} activeCriterion={activeCriterion} />
           <ConfettiBurst burstKey={burstKey} />
 
           {layout.slots.map((slot) => {
@@ -411,12 +545,13 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
           {quality === "high" && <Effects />}
         </Suspense>
 
+        <CameraTracker stateRef={cameraState} />
         <CameraRig
           goal={goal}
           walk={walk}
           hallRadius={layout.radius}
           ceiling={HALL.wallHeight + 2.5}
-          autoRotate={autoSpin && !selectedStudent && !touring}
+          autoRotate={autoSpin && !selectedStudent && activeCriterion === null && !touring}
         />
       </Canvas>
 

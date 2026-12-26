@@ -1,6 +1,8 @@
 "use client";
 
 import { HonorStudentData } from "./HonorFrame3D";
+import HonorInteractions, { type InteractionCounts } from "@/components/honor/HonorInteractions";
+import { SV5T } from "@/lib/sv5t";
 import {
   Trophy,
   Award,
@@ -20,6 +22,7 @@ interface HonorDetailModalProps {
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
+  onCountsChange?: (studentId: number, counts: InteractionCounts) => void;
 }
 
 export default function HonorDetailModal({
@@ -27,6 +30,7 @@ export default function HonorDetailModal({
   onClose,
   onPrev,
   onNext,
+  onCountsChange,
 }: HonorDetailModalProps) {
   if (!student) return null;
 
@@ -37,7 +41,7 @@ export default function HonorDetailModal({
     )}&backgroundColor=da251d,8b0000,c41a1a`;
 
   return (
-    <div className="absolute right-6 top-6 bottom-6 w-full max-w-md z-30 pointer-events-auto flex flex-col">
+    <div className="absolute inset-x-3 top-3 bottom-3 sm:inset-x-auto sm:right-6 sm:top-6 sm:bottom-6 sm:w-full sm:max-w-md z-30 pointer-events-auto flex flex-col">
       <div
         className="backdrop-blur-xl rounded-3xl p-6 text-white shadow-2xl flex-1 flex flex-col justify-between overflow-y-auto"
         style={{
@@ -223,6 +227,44 @@ export default function HonorDetailModal({
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Minh chứng theo 5 tiêu chí */}
+          {student.tieu_chi_minh_chung && (
+            <div className="mt-6 space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: "#FFCC00" }}>
+                Minh chứng theo tiêu chí
+              </h4>
+              {(() => {
+                const counts = student.tieu_chi_minh_chung!;
+                const max = Math.max(1, ...SV5T.map((c) => counts[c.key] || 0));
+                return SV5T.map((c) => {
+                  const n = counts[c.key] || 0;
+                  const standout = student.tieu_chi_noi_bat?.includes(c.key);
+                  return (
+                    <div key={c.key} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-24 shrink-0 text-slate-300 truncate">{c.emoji} {c.ten}</span>
+                      <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full rounded-full" style={{ width: `${(n / max) * 100}%`, background: c.color }} />
+                      </div>
+                      <span className="w-5 text-right font-bold text-white">{n}</span>
+                      {standout && <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" aria-label="Tiêu chí nổi bật" />}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+          )}
+
+          {/* Thả tim + lời chúc mừng */}
+          <div className="mt-6 pt-4" style={{ borderTop: "1px solid rgba(218,37,29,0.25)" }}>
+            <HonorInteractions
+              key={student.sinh_vien.id}
+              studentId={student.sinh_vien.id}
+              studentName={student.sinh_vien.ho_ten}
+              theme="dark"
+              onCountsChange={(c) => onCountsChange?.(student.sinh_vien.id, c)}
+            />
           </div>
         </div>
 

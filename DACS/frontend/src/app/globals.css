@@ -31,6 +31,11 @@ input, select, textarea {
   font-weight: 500 !important;
 }
 
+/* Ô nhập nằm trên nền tối (sảnh 3D, khung lời chúc): chữ trắng, không bị quy tắc trên ép thành chữ đen */
+input.input-dark, select.input-dark, textarea.input-dark {
+  color: #ffffff !important;
+}
+
 /* Tùy chỉnh màu chữ cho placeholder để không bị nhầm với chữ đã nhập */
 ::placeholder {
   color: #94a3b8 !important; /* slate-400 */

@@ -1,5 +1,7 @@
 const supabase = require('../config/db');
 const { handleError, safeExt } = require('../utils/http');
+const { CRITERIA_KEYS, getCriteriaKeyMap, emptyCounts, standoutKeys } = require('../utils/criteria');
+const { isMissingSchema } = require('../utils/eventEvidence');
 
 // ── Cache cấu hình vinh danh (tránh tải file JSON từ Storage ở MỌI request) ──
 const CONFIG_TTL = 30 * 1000;
@@ -35,13 +37,43 @@ const toHoSoItem = (r) => ({
   so_minh_chung: (r.minh_chung || []).length,
 });
 
+// Đếm lượt thích / lời chúc cho danh sách sinh viên vinh danh (bỏ qua êm nếu chưa chạy migration)
+let interactionWarned = false;
+async function loadInteractionCounts(studentIds, userId) {
+  const likes = new Map();
+  const wishes = new Map();
+  const mine = new Set();
+  if (studentIds.length === 0) return { likes, wishes, mine };
+
+  const [likeRes, wishRes] = await Promise.all([
+    supabase.from('vinh_danh_luot_thich').select('sinh_vien_id, user_id').in('sinh_vien_id', studentIds),
+    supabase.from('vinh_danh_loi_chuc').select('sinh_vien_id').in('sinh_vien_id', studentIds),
+  ]);
+  const err = likeRes.error || wishRes.error;
+  if (err) {
+    if (!isMissingSchema(err)) throw err;
+    if (!interactionWarned) {
+      console.warn('⚠️  Chưa có bảng lượt thích / lời chúc — hãy chạy database/add_honor_interactions.sql');
+      interactionWarned = true;
+    }
+    return { likes, wishes, mine };
+  }
+  for (const r of likeRes.data || []) {
+    likes.set(r.sinh_vien_id, (likes.get(r.sinh_vien_id) || 0) + 1);
+    if (r.user_id === userId) mine.add(r.sinh_vien_id);
+  }
+  for (const r of wishRes.data || []) wishes.set(r.sinh_vien_id, (wishes.get(r.sinh_vien_id) || 0) + 1);
+  return { likes, wishes, mine };
+}
+
 // ──────────────────────────────────────────────────
 // GET /api/vinh-danh
 // Lấy danh sách sinh viên được vinh danh (hồ sơ approved)
+// Lọc: ky_xet_duyet_id, khoa_id, nam_hoc, tieu_chi (key tiêu chí nổi bật), search
 // ──────────────────────────────────────────────────
 exports.getHonorRoll = async (req, res) => {
   try {
-    const { ky_xet_duyet_id, khoa_id, search } = req.query;
+    const { ky_xet_duyet_id, khoa_id, search, nam_hoc, tieu_chi } = req.query;
 
     if (!(await canSeeHonorRoll(req.user))) {
       return res.json({ success: true, data: [], message: 'Bảng vinh danh chưa được công bố.' });
@@ -57,7 +89,7 @@ exports.getHonorRoll = async (req, res) => {
           lop_hoc ( id, ma_lop, ten_lop, khoa_id, khoa ( id, ma_khoa, ten_khoa ) )
         ),
         ky_xet_duyet ( id, ten_ky, nam_hoc, loai ),
-        minh_chung ( id )
+        minh_chung ( id, tieu_chi_id )
       `)
       .eq('trang_thai', 'approved')
       .order('ngay_duyet', { ascending: false });
@@ -79,6 +111,11 @@ exports.getHonorRoll = async (req, res) => {
       );
     }
 
+    // Filter theo năm học
+    if (nam_hoc && nam_hoc !== 'all') {
+      records = records.filter(r => r.ky_xet_duyet?.nam_hoc === nam_hoc);
+    }
+
     // Filter theo search
     if (search) {
       const s = search.toLowerCase();
@@ -88,17 +125,18 @@ exports.getHonorRoll = async (req, res) => {
       );
     }
 
-    // 2. Transform & Group by sinh viên (đếm số lần đạt)
+    // 2. Transform & Group by sinh viên (đếm số lần đạt, số minh chứng theo từng tiêu chí)
+    const criteriaKeyOf = await getCriteriaKeyMap();
     const studentMap = new Map();
 
     records.forEach(r => {
       const svId = r.users?.id;
       if (!svId) return;
 
-      const existing = studentMap.get(svId);
-      if (existing) {
-        existing.so_lan_dat += 1;
-        existing.ho_so_list.push(toHoSoItem(r));
+      let entry = studentMap.get(svId);
+      if (entry) {
+        entry.so_lan_dat += 1;
+        entry.ho_so_list.push(toHoSoItem(r));
       } else {
         studentMap.set(svId, {
           sinh_vien: {
@@ -120,13 +158,34 @@ exports.getHonorRoll = async (req, res) => {
           },
           so_lan_dat: 1,
           ho_so_list: [toHoSoItem(r)],
+          tieu_chi_minh_chung: emptyCounts(),
         });
+        entry = studentMap.get(svId);
+      }
+      for (const mc of r.minh_chung || []) {
+        const key = criteriaKeyOf.get(mc.tieu_chi_id);
+        if (key) entry.tieu_chi_minh_chung[key] += 1;
       }
     });
 
+    let result = Array.from(studentMap.values());
+    result.forEach((s) => { s.tieu_chi_noi_bat = standoutKeys(s.tieu_chi_minh_chung); });
+
+    // Filter theo tiêu chí nổi bật (tiêu chí có nhiều minh chứng nhất của sinh viên)
+    if (tieu_chi && tieu_chi !== 'all' && CRITERIA_KEYS.includes(tieu_chi)) {
+      result = result.filter((s) => s.tieu_chi_noi_bat.includes(tieu_chi));
+    }
+
+    // 3. Lượt thích / lời chúc mừng
+    const { likes, wishes, mine } = await loadInteractionCounts(result.map((s) => s.sinh_vien.id), req.user?.id);
+    result.forEach((s) => {
+      s.luot_thich = likes.get(s.sinh_vien.id) || 0;
+      s.so_loi_chuc = wishes.get(s.sinh_vien.id) || 0;
+      s.da_thich = mine.has(s.sinh_vien.id);
+    });
+
     // Sắp xếp: SV nhiều lần đạt lên trước
-    const result = Array.from(studentMap.values())
-      .sort((a, b) => b.so_lan_dat - a.so_lan_dat);
+    result.sort((a, b) => b.so_lan_dat - a.so_lan_dat);
 
     res.json({ success: true, data: result });
   } catch (err) {
@@ -286,6 +345,8 @@ exports.uploadPosterTemplate = async (req, res) => {
 // GET /api/vinh-danh/config
 // Lấy trạng thái vinh danh từ Supabase Storage
 // ──────────────────────────────────────────────────
+exports.canSeeHonorRoll = canSeeHonorRoll;
+
 exports.getConfig = async (req, res) => {
   const config = await readConfig();
   res.json({ success: true, data: config });

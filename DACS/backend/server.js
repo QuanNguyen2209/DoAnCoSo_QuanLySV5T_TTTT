@@ -35,6 +35,7 @@ const reviewerRoutes    = require('./routes/reviewer');
 const vinhDanhRoutes    = require('./routes/vinhDanh');
 const pdfRoutes         = require('./routes/pdf');
 const eventRoutes       = require('./routes/events');
+const tongKetRoutes     = require('./routes/tongKet');
 
 app.use('/api/auth',         authRoutes);
 app.use('/api/ky-xet-duyet', kyXetDuyetRoutes);
@@ -49,6 +50,7 @@ app.use('/api/reviewer',     reviewerRoutes);
 app.use('/api/vinh-danh',    vinhDanhRoutes);
 app.use('/api/pdf',          pdfRoutes);
 app.use('/api/events',       eventRoutes);
+app.use('/api/tong-ket',     tongKetRoutes);
 
 // Health check
 app.get('/', (req, res) => {

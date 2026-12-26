@@ -31,6 +31,13 @@ export interface HonorStudentData {
     ky_xet_duyet: { id: number; ten_ky: string; nam_hoc: string; loai: string } | null;
     so_minh_chung: number;
   }[];
+  // Số minh chứng theo 5 tiêu chí và tiêu chí nổi bật (key trong lib/sv5t)
+  tieu_chi_minh_chung?: Record<string, number>;
+  tieu_chi_noi_bat?: string[];
+  // Tương tác trên tường vinh danh
+  luot_thich?: number;
+  so_loi_chuc?: number;
+  da_thich?: boolean;
 }
 
 const FRAME_W = 1.5;
@@ -112,8 +119,15 @@ function HonorFrame3D({ student, slot, isSelected, onSelect }: FrameProps) {
   const [hovered, setHovered] = useState(false);
   useCursor(hovered);
 
-  const portrait = useMemo(() => createPortraitTexture(student), [student]);
-  const plate = useMemo(() => createNameplateTexture(student), [student]);
+  // Chỉ vẽ lại ảnh / bảng tên khi thông tin hiển thị đổi (thả tim, lời chúc không làm tải lại ảnh)
+  const visualKey = [
+    student.sinh_vien.id, student.sinh_vien.ho_ten, student.sinh_vien.avatar_url, student.sinh_vien.ma_sv,
+    student.sinh_vien.lop?.ten_lop, student.sinh_vien.khoa?.ten_khoa, student.so_lan_dat,
+  ].join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const portrait = useMemo(() => createPortraitTexture(student), [visualKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const plate = useMemo(() => createNameplateTexture(student), [visualKey]);
   useEffect(() => () => { portrait.dispose(); plate.dispose(); }, [portrait, plate]);
 
   const active = isSelected || hovered;

@@ -1,6 +1,6 @@
 "use client";
 
-import { Home, CheckSquare, FolderOpen, Settings, Shield, LayoutList, CheckCircle, BarChart3, School, User, UserCheck, Trophy, CalendarCheck } from "lucide-react";
+import { Home, CheckSquare, FolderOpen, Settings, Shield, LayoutList, CheckCircle, BarChart3, School, User, UserCheck, Trophy, CalendarCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
@@ -31,6 +31,7 @@ export default function Sidebar() {
     { name: "Đăng ký xét duyệt", icon: CheckSquare, href: "/student/register" },
     { name: "Hồ sơ của tôi", icon: FolderOpen, href: "/student/records" },
     { name: "Sự kiện", icon: CalendarCheck, href: "/student/events" },
+    { name: "Ảnh tổng kết năm học", icon: Sparkles, href: "/student/summary" },
     { name: "Vinh danh", icon: Trophy, href: "/honor-roll" },
   ];
 

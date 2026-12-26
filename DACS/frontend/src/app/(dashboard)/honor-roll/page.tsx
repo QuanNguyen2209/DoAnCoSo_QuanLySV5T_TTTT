@@ -4,13 +4,15 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Trophy, Star, Search, Filter, Download, Upload, Loader2,
   GraduationCap, Building2, CalendarDays, Award, X, Eye, Users,
-  Sparkles, Image as ImageIcon, ChevronDown, Globe, Lock, ToggleLeft, ToggleRight
+  Sparkles, Image as ImageIcon, ChevronDown, Globe, Lock, ToggleLeft, ToggleRight, MessageCircleHeart
 } from "lucide-react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import api from "@/lib/axios";
 import { useDebounce } from "@/lib/useDebounce";
 import { useAuthStore } from "@/lib/authStore";
+import { SV5T } from "@/lib/sv5t";
+import HonorInteractions, { LikeButton, type InteractionCounts } from "@/components/honor/HonorInteractions";
 
 const Honor3DGallery = dynamic(() => import("@/components/honor3d/Honor3DGallery"), {
   ssr: false,
@@ -37,6 +39,11 @@ interface HonorStudent {
     cap_xet_duyet: string; ky_xet_duyet: { id: number; ten_ky: string; nam_hoc: string; loai: string } | null;
     so_minh_chung: number;
   }[];
+  tieu_chi_minh_chung?: Record<string, number>;
+  tieu_chi_noi_bat?: string[];
+  luot_thich?: number;
+  so_loi_chuc?: number;
+  da_thich?: boolean;
 }
 
 interface HonorStats {
@@ -55,6 +62,10 @@ export default function HonorRollPage() {
   const [search, setSearch] = useState("");
   const [kyFilter, setKyFilter] = useState("all");
   const [khoaFilter, setKhoaFilter] = useState("all");
+  const [namHocFilter, setNamHocFilter] = useState("all");
+  const [tieuChiFilter, setTieuChiFilter] = useState("all");
+  // Sinh viên đang mở khung lời chúc (danh sách 2D)
+  const [wishStudent, setWishStudent] = useState<HonorStudent | null>(null);
   const [periods, setPeriods] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
 
@@ -109,6 +120,8 @@ export default function HonorRollPage() {
     const params: any = {};
     if (kyFilter !== "all") params.ky_xet_duyet_id = kyFilter;
     if (khoaFilter !== "all") params.khoa_id = khoaFilter;
+    if (namHocFilter !== "all") params.nam_hoc = namHocFilter;
+    if (tieuChiFilter !== "all") params.tieu_chi = tieuChiFilter;
     if (debouncedSearch) params.search = debouncedSearch;
 
     api.get("/vinh-danh", { params })
@@ -116,10 +129,24 @@ export default function HonorRollPage() {
       .catch((err) => console.error("Lỗi tải danh sách vinh danh:", err))
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [kyFilter, khoaFilter, debouncedSearch]);
+  }, [kyFilter, khoaFilter, namHocFilter, tieuChiFilter, debouncedSearch]);
 
-  // Tự động tạo poster cho tất cả sinh viên (dùng renderStudentPoster chung)
+  // Năm học lấy từ danh sách kỳ xét duyệt (mới nhất trước)
+  const namHocOptions = Array.from(new Set(periods.map((p: { nam_hoc?: string }) => p.nam_hoc).filter(Boolean))).sort().reverse() as string[];
+
+  // Cập nhật số tim / lời chúc của 1 sinh viên sau khi tương tác (không cần tải lại cả danh sách)
+  const updateCounts = useCallback((studentId: number, counts: Partial<InteractionCounts>) => {
+    setStudents((prev) => prev.map((s) => (s.sinh_vien.id === studentId ? { ...s, ...counts } : s)));
+    setWishStudent((w) => (w && w.sinh_vien.id === studentId ? { ...w, ...counts } : w));
+  }, []);
+
+  // Tự động tạo poster cho tất cả sinh viên (dùng renderStudentPoster chung).
+  // Chỉ vẽ lại khi dữ liệu in trên poster đổi — thả tim / gửi lời chúc không làm vẽ lại.
+  const studentsRef = useRef(students);
+  studentsRef.current = students;
+  const posterKey = students.map((s) => `${s.sinh_vien.id}:${s.so_lan_dat}:${s.sinh_vien.avatar_url || ""}`).join("|");
   useEffect(() => {
+    const students = studentsRef.current;
     if (isAdmin || !posterTemplate || students.length === 0 || !published) {
       return;
     }
@@ -158,7 +185,7 @@ export default function HonorRollPage() {
 
     generateAll();
     return () => { cancelled = true; };
-  }, [isAdmin, posterTemplate, students, published]);
+  }, [isAdmin, posterTemplate, posterKey, published]);
 
 
   // Toggle publish (admin only)
@@ -371,8 +398,8 @@ export default function HonorRollPage() {
         </motion.div>
       )}
 
-      <div className="flex flex-col md:flex-row gap-4 items-start md:items-center">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col xl:flex-row gap-4 xl:items-center">
+        <div className="relative w-full xl:flex-1 xl:max-w-md xl:min-w-[240px]">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
           <input type="text" placeholder="Tìm sinh viên (tên, MSSV)..."
             value={search} onChange={e => setSearch(e.target.value)}
@@ -391,6 +418,21 @@ export default function HonorRollPage() {
             <option value="all">Tất cả khoa</option>
             {departments.map((d: any) => (
               <option key={d.id} value={d.id}>{d.ten_khoa}</option>
+            ))}
+          </select>
+          <select value={namHocFilter} onChange={e => setNamHocFilter(e.target.value)} aria-label="Lọc theo năm học"
+            className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-300 cursor-pointer">
+            <option value="all">Tất cả năm học</option>
+            {namHocOptions.map((nh) => (
+              <option key={nh} value={nh}>Năm học {nh}</option>
+            ))}
+          </select>
+          <select value={tieuChiFilter} onChange={e => setTieuChiFilter(e.target.value)} aria-label="Lọc theo tiêu chí nổi bật"
+            title="Tiêu chí có nhiều minh chứng nhất của sinh viên"
+            className="px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm focus:outline-none focus:ring-2 focus:ring-amber-300 cursor-pointer">
+            <option value="all">Mọi tiêu chí nổi bật</option>
+            {SV5T.map((c) => (
+              <option key={c.key} value={c.key}>{c.emoji} Nổi bật: {c.ten}</option>
             ))}
           </select>
         </div>
@@ -441,7 +483,7 @@ export default function HonorRollPage() {
           </motion.div>
         ) : (
           <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}>
-            <Honor3DGallery students={students} />
+            <Honor3DGallery students={students} onCountsChange={updateCounts} />
           </motion.div>
         )
       ) : (
@@ -545,6 +587,14 @@ export default function HonorRollPage() {
                   </div>
                 ))}
               </div>
+              <div className="flex items-center gap-2 mb-3">
+                <LikeButton studentId={s.sinh_vien.id} liked={!!s.da_thich} count={s.luot_thich || 0}
+                  onChange={(n) => updateCounts(s.sinh_vien.id, n)} />
+                <button onClick={() => setWishStudent(s)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:border-amber-300 hover:text-amber-600">
+                  <MessageCircleHeart className="w-4 h-4" /> {s.so_loi_chuc || 0} lời chúc
+                </button>
+              </div>
               {isAdmin && posterTemplate && (
                 <button onClick={() => handlePreviewPoster(s)}
                   className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-400 to-orange-400 text-white text-sm font-bold rounded-xl hover:from-amber-500 hover:to-orange-500 transition-all shadow-sm">
@@ -583,6 +633,15 @@ export default function HonorRollPage() {
                       ⭐ {s.so_lan_dat}x
                     </div>
                   )}
+                  {/* Thả tim + lời chúc */}
+                  <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
+                    <LikeButton size="sm" studentId={s.sinh_vien.id} liked={!!s.da_thich} count={s.luot_thich || 0}
+                      onChange={(n) => updateCounts(s.sinh_vien.id, n)} />
+                    <button onClick={(e) => { e.stopPropagation(); setWishStudent(s); }} title="Lời chúc mừng"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-slate-200 bg-white text-[11px] font-bold text-slate-600 shadow-sm">
+                      <MessageCircleHeart className="w-3.5 h-3.5" /> {s.so_loi_chuc || 0}
+                    </button>
+                  </div>
                 </motion.div>
               ) : null;
             })}
@@ -606,6 +665,14 @@ export default function HonorRollPage() {
                 <p className="font-bold text-slate-800 text-sm leading-tight">{s.sinh_vien.ho_ten}</p>
                 <p className="text-xs text-slate-500 mt-1">🏆 {s.so_lan_dat} lần vinh danh</p>
                 <p className="text-[10px] text-amber-700 font-semibold mt-1">{s.sinh_vien.lop?.ten_lop || ""}</p>
+                <div className="flex items-center justify-center gap-1.5 mt-3">
+                  <LikeButton size="sm" studentId={s.sinh_vien.id} liked={!!s.da_thich} count={s.luot_thich || 0}
+                    onChange={(n) => updateCounts(s.sinh_vien.id, n)} />
+                  <button onClick={() => setWishStudent(s)} title="Lời chúc mừng"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-slate-200 bg-white text-[11px] font-bold text-slate-600">
+                    <MessageCircleHeart className="w-3.5 h-3.5" /> {s.so_loi_chuc || 0}
+                  </button>
+                </div>
               </motion.div>
             ))}
           </div>
@@ -643,6 +710,36 @@ export default function HonorRollPage() {
                 className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-500 text-white font-bold rounded-xl hover:from-amber-600 hover:to-orange-600 transition-all shadow-md">
                 <Download className="w-5 h-5" /> Tải Poster PNG
               </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ───── LỜI CHÚC MỪNG (danh sách 2D) ───── */}
+      <AnimatePresence>
+        {wishStudent && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setWishStudent(null)}>
+            <motion.div initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-3xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl"
+              onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4 gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-amber-600 uppercase tracking-wider">Gửi lời chúc mừng</p>
+                  <h3 className="text-lg font-bold text-slate-900 truncate">{wishStudent.sinh_vien.ho_ten}</h3>
+                </div>
+                <button onClick={() => setWishStudent(null)}
+                  className="w-8 h-8 shrink-0 rounded-full bg-slate-100 flex items-center justify-center hover:bg-slate-200 transition-colors">
+                  <X className="w-4 h-4 text-slate-600" />
+                </button>
+              </div>
+              <HonorInteractions
+                key={wishStudent.sinh_vien.id}
+                studentId={wishStudent.sinh_vien.id}
+                studentName={wishStudent.sinh_vien.ho_ten}
+                onCountsChange={(c) => updateCounts(wishStudent.sinh_vien.id, c)}
+              />
             </motion.div>
           </motion.div>
         )}

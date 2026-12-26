@@ -121,20 +121,40 @@ function Trophy({ onClick }: { onClick: () => void }) {
 }
 
 // ── Trụ tiêu chí 5 Tốt ──────────────────────────────────────────────
-function CriterionPillar({ angle, name, color, icon }: { angle: number; name: string; color: string; icon: CriterionIcon }) {
+// Vị trí trụ (dùng cho máy quay bay tới trụ và bản đồ mini): tránh hướng thảm đỏ (góc 0)
+export const PILLAR_RADIUS = 3.75;
+export const pillarAngle = (i: number) => Math.PI / 5 + (i * Math.PI * 2) / 5;
+
+function CriterionPillar({
+  angle, name, color, icon, active, onSelect,
+}: {
+  angle: number; name: string; color: string; icon: CriterionIcon; active: boolean; onSelect?: () => void;
+}) {
   const symbol = useRef<THREE.Group>(null);
+  const [hovered, setHovered] = useState(false);
+  useCursor(hovered && !!onSelect);
   const label = useMemo(
     () => createLabelTexture(name.toUpperCase(), "SINH VIÊN 5 TỐT", color, 512, 160),
     [name, color]
   );
   useEffect(() => () => label.dispose(), [label]);
-  const r = 3.75;
+  const r = PILLAR_RADIUS;
   useFrame((_, delta) => {
-    // biểu tượng 3D xoay chậm quanh trục đứng
-    if (symbol.current) symbol.current.rotation.y += delta * 0.6;
+    // biểu tượng 3D xoay chậm quanh trục đứng (nhanh hơn khi rê chuột / đang chọn)
+    if (symbol.current) symbol.current.rotation.y += delta * (hovered || active ? 1.8 : 0.6);
   });
   return (
-    <group position={[Math.sin(angle) * r, 0, Math.cos(angle) * r]}>
+    <group
+      position={[Math.sin(angle) * r, 0, Math.cos(angle) * r]}
+      onClick={onSelect ? (e) => { e.stopPropagation(); onSelect(); } : undefined}
+      onPointerOver={onSelect ? (e) => { e.stopPropagation(); setHovered(true); } : undefined}
+      onPointerOut={onSelect ? () => setHovered(false) : undefined}
+    >
+      {/* vòng sáng dưới chân khi rê chuột / đang mở bảng giới thiệu (luôn gắn sẵn, chỉ ẩn/hiện) */}
+      <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} visible={hovered || active}>
+        <ringGeometry args={[0.42, 0.55, 48]} />
+        <meshBasicMaterial color={color} toneMapped={false} transparent opacity={active ? 0.9 : 0.55} />
+      </mesh>
       {/* trụ trắng-vàng */}
       <mesh position={[0, 0.5, 0]}>
         <cylinderGeometry args={[0.26, 0.32, 1, 6]} />
@@ -190,7 +210,7 @@ function orbitQuaternion(tilt: number, azimuth: number) {
   return new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - tilt, azimuth, 0, "YXZ"));
 }
 
-function OrbitSystem() {
+function OrbitSystem({ onSelect }: { onSelect?: (index: number) => void }) {
   const items = useRef<(THREE.Group | null)[]>([]);
   const quats = useMemo(() => ORBITS.map((o) => orbitQuaternion(o.tilt, o.azimuth)), []);
   const ringColors = useMemo(
@@ -220,7 +240,12 @@ function OrbitSystem() {
         </mesh>
       ))}
       {SV5T_CRITERIA.map((c, i) => (
-        <group key={c.name} ref={(g) => { items.current[i] = g; }} scale={ORBIT_SYMBOL_SCALE}>
+        <group
+          key={c.name}
+          ref={(g) => { items.current[i] = g; }}
+          scale={ORBIT_SYMBOL_SCALE}
+          onClick={onSelect ? (e) => { e.stopPropagation(); onSelect(i); } : undefined}
+        >
           <CriterionSymbol icon={c.icon} color={c.color} />
         </group>
       ))}
@@ -229,7 +254,15 @@ function OrbitSystem() {
 }
 
 // ── Bục trung tâm chính ─────────────────────────────────────────────
-function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
+function TrophyPodium({
+  onCelebrate,
+  onSelectCriterion,
+  activeCriterion = null,
+}: {
+  onCelebrate: () => void;
+  onSelectCriterion?: (index: number) => void;
+  activeCriterion?: number | null;
+}) {
   const plaque = useMemo(
     () => createLabelTexture("SINH VIÊN 5 TỐT TIÊU BIỂU", "Đoàn TNCS Hồ Chí Minh — HUTECH", "#FFCC00", 768, 200),
     []
@@ -237,7 +270,7 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
   useEffect(() => () => plaque.dispose(), [plaque]);
 
   // 5 trụ tiêu chí: tránh hướng thảm đỏ (góc 0)
-  const pillarAngles = SV5T_CRITERIA.map((_, i) => Math.PI / 5 + (i * Math.PI * 2) / 5);
+  const pillarAngles = SV5T_CRITERIA.map((_, i) => pillarAngle(i));
 
   return (
     <group>
@@ -284,7 +317,7 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
       <group position={[0, 1.05, 0]}>
         <Trophy onClick={onCelebrate} />
       </group>
-      <OrbitSystem />
+      <OrbitSystem onSelect={onSelectCriterion} />
 
       {/* Sparkles vàng-đỏ */}
       <Sparkles count={70} scale={[4.5, 3.5, 4.5]} position={[0, 2.4, 0]} size={3.5} speed={0.4} color="#FFCC00" opacity={0.85} />
@@ -292,7 +325,15 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
 
       {/* 5 trụ tiêu chí */}
       {SV5T_CRITERIA.map((c, i) => (
-        <CriterionPillar key={c.name} angle={pillarAngles[i]} name={c.name} color={c.color} icon={c.icon} />
+        <CriterionPillar
+          key={c.name}
+          angle={pillarAngles[i]}
+          name={c.name}
+          color={c.color}
+          icon={c.icon}
+          active={activeCriterion === i}
+          onSelect={onSelectCriterion ? () => onSelectCriterion(i) : undefined}
+        />
       ))}
 
       {/* Đèn rọi trung tâm mạnh */}
