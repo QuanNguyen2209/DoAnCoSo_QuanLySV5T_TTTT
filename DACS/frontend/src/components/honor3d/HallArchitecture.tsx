@@ -6,7 +6,7 @@
 import { memo, useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { MeshReflectorMaterial } from "@react-three/drei";
-import type { ThreeEvent } from "@react-three/fiber";
+import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import {
   createMarbleTexture, createWallTexture, createDomeTexture, createBandTexture,
   createCarpetTexture, createLabelTexture,
@@ -83,6 +83,36 @@ function Column({ angle, radius, height }: { angle: number; radius: number; heig
           </mesh>
         </group>
       </group>
+    </group>
+  );
+}
+
+// ── Dải chữ chạy vòng quanh sảnh ────────────────────────────────────
+// Đặt như một vòng diềm (frieze) tựa trên đầu các cột, nằm TRƯỚC cột nên không bị che.
+// Chữ chạy từ phải sang trái bằng cách dịch offset của texture: không tạo lại texture,
+// không thêm vật liệu mới (cùng loại với dải chữ cũ trên tường).
+const BAND_SPEED = 0.045; // số lần lặp chữ trôi qua mỗi giây trên 1 đoạn
+
+function ScrollingBand({ texture, radius, wallHeight }: { texture: THREE.Texture; radius: number; wallHeight: number }) {
+  const ringR = radius - 1.0; // mặt trước đầu cột ở khoảng radius − 0.93
+  const height = 0.72;
+  const y = wallHeight - 0.42;
+  useFrame((_, delta) => {
+    texture.offset.x = (texture.offset.x + delta * BAND_SPEED) % 1;
+  });
+  return (
+    <group>
+      <mesh position={[0, y, 0]}>
+        <cylinderGeometry args={[ringR, ringR, height, 160, 1, true]} />
+        <meshStandardMaterial map={texture} emissiveMap={texture} emissive="#ffffff" emissiveIntensity={0.45} roughness={0.5} side={THREE.BackSide} />
+      </mesh>
+      {/* nẹp vàng trên – dưới của diềm */}
+      {[y - height / 2, y + height / 2].map((yy) => (
+        <mesh key={yy} position={[0, yy, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[ringR, 0.035, 8, 200]} />
+          <meshStandardMaterial {...GOLD} />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -285,7 +315,6 @@ function DomeStar({ wallHeight, radius }: { wallHeight: number; radius: number }
         <circleGeometry args={[0.6, 5]} />
         <meshBasicMaterial color="#FFCC00" toneMapped={false} transparent opacity={0.95} side={THREE.DoubleSide} />
       </mesh>
-      <pointLight position={[0, 0, 0]} intensity={25} distance={0} decay={2} color="#FFDD55" />
     </group>
   );
 }
@@ -357,29 +386,9 @@ function HallArchitecture({ radius, wallHeight, columnAngles, quality, onFloorDo
 
   return (
     <group>
-      {/* ── ÁNH SÁNG BÙI TỬ THÀNH PHÒNG (đỏ-vàng Đoàn) ── */}
-      {/* Đèn hắt tường màu đỏ nhẹ từ dưới lên */}
-      {[0, Math.PI * 2 / 3, Math.PI * 4 / 3].map((a, i) => (
-        <pointLight
-          key={i}
-          position={[Math.sin(a) * (radius - 1.5), 1.2, Math.cos(a) * (radius - 1.5)]}
-          intensity={30}
-          distance={0}
-          decay={2.2}
-          color="#c01818"
-        />
-      ))}
-      {/* Đèn vàng tầm giữa */}
-      {[Math.PI / 3, Math.PI, Math.PI * 5 / 3].map((a, i) => (
-        <pointLight
-          key={`g${i}`}
-          position={[Math.sin(a) * (radius - 2), 3.5, Math.cos(a) * (radius - 2)]}
-          intensity={40}
-          distance={0}
-          decay={2}
-          color="#ffd060"
-        />
-      ))}
+      {/* Ánh đỏ – vàng hắt tường do WallWashLights (Honor3DGallery) đảm nhận.
+          Không thêm point light ở đây: mỗi đèn làm MỌI vật liệu nặng thêm khi biên dịch và khi vẽ,
+          trên card đồ hoạ tích hợp gần 20 đèn khiến sảnh treo hàng phút lúc mở. */}
 
       {/* ── SÀN CẨM THẠCH TRẮNG ── */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} onDoubleClick={handleDoubleClick}>
@@ -450,11 +459,8 @@ function HallArchitecture({ radius, wallHeight, columnAngles, quality, onFloorDo
           <meshStandardMaterial color="#DA251D" metalness={0.3} roughness={0.5} />
         </mesh>
       ))}
-      {/* dải chữ truyền thống */}
-      <mesh position={[0, wallHeight - 0.5, 0]}>
-        <cylinderGeometry args={[radius - 0.05, radius - 0.05, 0.9, 160, 1, true]} />
-        <meshStandardMaterial map={band} emissiveMap={band} emissive="#ffffff" emissiveIntensity={0.4} roughness={0.5} side={THREE.BackSide} />
-      </mesh>
+      {/* dải chữ truyền thống chạy vòng quanh sảnh */}
+      <ScrollingBand texture={band} radius={radius} wallHeight={wallHeight} />
 
       {/* ── CỘT ── */}
       {columnAngles.map((a) => (
@@ -545,8 +551,6 @@ function HallArchitecture({ radius, wallHeight, columnAngles, quality, onFloorDo
           <planeGeometry args={[3.6, 0.9]} />
           <meshStandardMaterial map={doorSign} emissiveMap={doorSign} emissive="#ffffff" emissiveIntensity={0.55} />
         </mesh>
-        {/* Đèn chiếu biển cửa */}
-        <pointLight position={[0, 5.5, 0.6]} intensity={12} distance={0} decay={2} color="#fff0a0" />
       </group>
 
       {/* ── THẢM ĐỎ ĐOÀN + DÂY NHUNG ── */}

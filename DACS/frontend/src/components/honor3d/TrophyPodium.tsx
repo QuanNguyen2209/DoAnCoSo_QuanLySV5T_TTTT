@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { Billboard, Float, Sparkles, useCursor } from "@react-three/drei";
 import { createLabelTexture } from "./textures";
+import { CriterionSymbol, type CriterionIcon } from "./CriterionSymbols";
 
 const GOLD_PHYSICAL = {
   color: "#ffcf57",
@@ -20,11 +21,11 @@ const GOLD_PHYSICAL = {
 } as const;
 
 export const SV5T_CRITERIA = [
-  { name: "Đạo đức tốt",    color: "#f43f5e" },
-  { name: "Học tập tốt",    color: "#3b82f6" },
-  { name: "Thể lực tốt",    color: "#22c55e" },
-  { name: "Tình nguyện tốt", color: "#f59e0b" },
-  { name: "Hội nhập tốt",   color: "#a855f7" },
+  { name: "Đạo đức tốt",    color: "#f43f5e", icon: "lotus" as CriterionIcon },        // hoa sen
+  { name: "Học tập tốt",    color: "#3b82f6", icon: "graduation" as CriterionIcon },   // mũ tốt nghiệp
+  { name: "Thể lực tốt",    color: "#22c55e", icon: "badminton" as CriterionIcon },    // vợt cầu lông + quả cầu
+  { name: "Tình nguyện tốt", color: "#f59e0b", icon: "torch" as CriterionIcon },       // ngọn đuốc tình nguyện
+  { name: "Hội nhập tốt",   color: "#a855f7", icon: "globe" as CriterionIcon },       // quả địa cầu
 ];
 
 // Hình ngôi sao 5 cánh dùng chung
@@ -115,14 +116,13 @@ function Trophy({ onClick }: { onClick: () => void }) {
         />
       </mesh>
       {/* đèn rọi cúp */}
-      {hovered && <pointLight position={[0, 2.5, 0]} intensity={60} distance={0} decay={2} color="#FFDD55" />}
     </group>
   );
 }
 
 // ── Trụ tiêu chí 5 Tốt ──────────────────────────────────────────────
-function CriterionPillar({ angle, name, color }: { angle: number; name: string; color: string }) {
-  const crystal = useRef<THREE.Mesh>(null);
+function CriterionPillar({ angle, name, color, icon }: { angle: number; name: string; color: string; icon: CriterionIcon }) {
+  const symbol = useRef<THREE.Group>(null);
   const label = useMemo(
     () => createLabelTexture(name.toUpperCase(), "SINH VIÊN 5 TỐT", color, 512, 160),
     [name, color]
@@ -130,10 +130,8 @@ function CriterionPillar({ angle, name, color }: { angle: number; name: string; 
   useEffect(() => () => label.dispose(), [label]);
   const r = 3.75;
   useFrame((_, delta) => {
-    if (crystal.current) {
-      crystal.current.rotation.y += delta * 0.9;
-      crystal.current.rotation.x += delta * 0.35;
-    }
+    // biểu tượng 3D xoay chậm quanh trục đứng
+    if (symbol.current) symbol.current.rotation.y += delta * 0.6;
   });
   return (
     <group position={[Math.sin(angle) * r, 0, Math.cos(angle) * r]}>
@@ -151,14 +149,13 @@ function CriterionPillar({ angle, name, color }: { angle: number; name: string; 
         <cylinderGeometry args={[0.34, 0.34, 0.03, 6]} />
         <meshStandardMaterial color="#d4a73c" metalness={1} roughness={0.28} />
       </mesh>
-      {/* tinh thể phát sáng */}
-      <Float speed={2} floatIntensity={0.4} rotationIntensity={0}>
-        <mesh ref={crystal} position={[0, 1.56, 0]}>
-          <icosahedronGeometry args={[0.22, 0]} />
-          <meshStandardMaterial color={color} emissive={color} emissiveIntensity={2.5} toneMapped={false} />
-        </mesh>
+      {/* biểu tượng 3D của tiêu chí (một bộ nữa bay trên quỹ đạo quanh cúp) */}
+      <Float speed={2} floatIntensity={0.35} rotationIntensity={0}>
+        <group ref={symbol} position={[0, 1.64, 0]}>
+          <CriterionSymbol icon={icon} color={color} />
+        </group>
       </Float>
-      <Billboard position={[0, 2.1, 0]}>
+      <Billboard position={[0, 2.3, 0]}>
         <mesh>
           <planeGeometry args={[1.1, 0.35]} />
           <meshBasicMaterial map={label} transparent toneMapped={false} />
@@ -168,33 +165,65 @@ function CriterionPillar({ angle, name, color }: { angle: number; name: string; 
   );
 }
 
-// ── Nhẫn holo đỏ-vàng Đoàn quay quanh cúp ─────────────────────────
-function HoloRings() {
-  const a = useRef<THREE.Mesh>(null);
-  const b = useRef<THREE.Mesh>(null);
-  const c = useRef<THREE.Mesh>(null);
-  useFrame((_, delta) => {
-    if (a.current) a.current.rotation.z += delta * 0.45;
-    if (b.current) b.current.rotation.z -= delta * 0.28;
-    if (c.current) c.current.rotation.x += delta * 0.2;
+// ── 5 quỹ đạo tiêu chí quanh cúp (kiểu mô hình nguyên tử) ──────────
+// Mỗi tiêu chí có 1 vòng sáng riêng, nghiêng theo 1 trục khác nhau; biểu tượng bay trên đúng vòng đó.
+// tilt: độ nghiêng so với mặt phẳng ngang; azimuth: hướng nghiêng quanh trục đứng.
+// Điểm thấp nhất của mỗi vòng được giữ trên mặt bục (tâm y 2.5, R·sin(tilt) ≤ 1.1).
+const ORBIT_CENTER_Y = 2.5;
+const ORBIT_SYMBOL_SCALE = 0.9;
+const DEG = Math.PI / 180;
+// Nhịp bay xen kẽ: cả 5 biểu tượng CÙNG tốc độ góc, cùng chiều. Điểm θ = 0 của mỗi vòng nằm ở hướng
+// `azimuth`, mà các azimuth cách nhau 72°, nên trong lúc bay các biểu tượng luôn cách đều nhau 72°
+// quanh cúp và lần lượt đi qua phía trước. Độ nghiêng xen kẽ thấp – cao nên chúng lên xuống thành sóng.
+const ORBIT_SPEED = 0.35; // rad/giây (~18 giây/vòng)
+const ORBITS = [
+  { radius: 1.4, tilt: 22 * DEG, azimuth: 0 },
+  { radius: 1.5, tilt: 46 * DEG, azimuth: 72 * DEG },
+  { radius: 1.4, tilt: 26 * DEG, azimuth: 144 * DEG },
+  { radius: 1.5, tilt: 44 * DEG, azimuth: 216 * DEG },
+  { radius: 1.45, tilt: 34 * DEG, azimuth: 288 * DEG },
+];
+
+// Hướng của mặt phẳng quỹ đạo: vòng tròn nằm trong mặt XY (như torusGeometry),
+// lật nằm ngang rồi nghiêng `tilt`, sau đó xoay quanh trục đứng theo `azimuth`.
+function orbitQuaternion(tilt: number, azimuth: number) {
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2 - tilt, azimuth, 0, "YXZ"));
+}
+
+function OrbitSystem() {
+  const items = useRef<(THREE.Group | null)[]>([]);
+  const quats = useMemo(() => ORBITS.map((o) => orbitQuaternion(o.tilt, o.azimuth)), []);
+  const ringColors = useMemo(
+    () => SV5T_CRITERIA.map((c) => new THREE.Color(c.color).multiplyScalar(2.2).toArray() as [number, number, number]),
+    []
+  );
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    items.current.forEach((g, i) => {
+      if (!g) return;
+      const o = ORBITS[i];
+      const theta = t * ORBIT_SPEED;
+      tmp.set(Math.cos(theta) * o.radius, Math.sin(theta) * o.radius, 0).applyQuaternion(quats[i]);
+      g.position.set(tmp.x, ORBIT_CENTER_Y + tmp.y, tmp.z);
+      g.rotation.y = t * 0.8 + i * 1.25; // biểu tượng luôn đứng thẳng, chỉ tự xoay
+    });
   });
+
   return (
-    <group position={[0, 2.3, 0]}>
-      {/* nhẫn vàng */}
-      <mesh ref={a} rotation={[Math.PI / 2.3, 0, 0]}>
-        <torusGeometry args={[1.3, 0.013, 8, 128]} />
-        <meshBasicMaterial color={[3.0, 2.2, 0.0]} toneMapped={false} transparent opacity={0.85} />
-      </mesh>
-      {/* nhẫn đỏ */}
-      <mesh ref={b} rotation={[Math.PI / 1.8, 0.4, 0]}>
-        <torusGeometry args={[1.5, 0.009, 8, 128]} />
-        <meshBasicMaterial color={[3.0, 0.3, 0.2]} toneMapped={false} transparent opacity={0.65} />
-      </mesh>
-      {/* nhẫn xanh Đoàn */}
-      <mesh ref={c} rotation={[Math.PI / 2, 0.8, 0]}>
-        <torusGeometry args={[1.65, 0.007, 8, 128]} />
-        <meshBasicMaterial color={[0.2, 0.9, 2.5]} toneMapped={false} transparent opacity={0.5} />
-      </mesh>
+    <group>
+      {ORBITS.map((o, i) => (
+        <mesh key={`ring-${i}`} position={[0, ORBIT_CENTER_Y, 0]} quaternion={quats[i]}>
+          <torusGeometry args={[o.radius, 0.009, 8, 128]} />
+          <meshBasicMaterial color={ringColors[i]} toneMapped={false} transparent opacity={0.6} />
+        </mesh>
+      ))}
+      {SV5T_CRITERIA.map((c, i) => (
+        <group key={c.name} ref={(g) => { items.current[i] = g; }} scale={ORBIT_SYMBOL_SCALE}>
+          <CriterionSymbol icon={c.icon} color={c.color} />
+        </group>
+      ))}
     </group>
   );
 }
@@ -255,7 +284,7 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
       <group position={[0, 1.05, 0]}>
         <Trophy onClick={onCelebrate} />
       </group>
-      <HoloRings />
+      <OrbitSystem />
 
       {/* Sparkles vàng-đỏ */}
       <Sparkles count={70} scale={[4.5, 3.5, 4.5]} position={[0, 2.4, 0]} size={3.5} speed={0.4} color="#FFCC00" opacity={0.85} />
@@ -263,7 +292,7 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
 
       {/* 5 trụ tiêu chí */}
       {SV5T_CRITERIA.map((c, i) => (
-        <CriterionPillar key={c.name} angle={pillarAngles[i]} name={c.name} color={c.color} />
+        <CriterionPillar key={c.name} angle={pillarAngles[i]} name={c.name} color={c.color} icon={c.icon} />
       ))}
 
       {/* Đèn rọi trung tâm mạnh */}
@@ -277,8 +306,6 @@ function TrophyPodium({ onCelebrate }: { onCelebrate: () => void }) {
         decay={2}
         color="#fff8e0"
       />
-      {/* Đèn hắt đỏ từ dưới bục lên */}
-      <pointLight position={[0, 0.1, 0]} intensity={40} distance={4} decay={2} color="#DA251D" />
     </group>
   );
 }

@@ -88,11 +88,13 @@ function ReadySignal({ onReady }: { onReady: () => void }) {
   return null;
 }
 
-// Đèn hắt tường màu đỏ-vàng Đoàn (xen kẽ nhau)
+// Đèn hắt tường màu đỏ-vàng Đoàn (xen kẽ nhau).
+// Giữ ÍT đèn: mỗi point light làm mọi vật liệu tốn thêm 1 lượt tính sáng và shader biên dịch lâu hơn;
+// toàn cảnh hiện có 6 point light + 2 spot light. Đừng thêm đèn mới, hãy dùng vật liệu phát sáng (emissive).
 function WallWashLights({ radius }: { radius: number }) {
   const lights = useMemo(
-    () => Array.from({ length: 6 }, (_, i) => {
-      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    () => Array.from({ length: 4 }, (_, i) => {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
       return {
         pos: [Math.sin(a) * (radius - 2.4), 5.6, Math.cos(a) * (radius - 2.4)] as Vec3,
         color: i % 2 === 0 ? "#c01010" : "#ffcc00",
@@ -103,7 +105,7 @@ function WallWashLights({ radius }: { radius: number }) {
   return (
     <>
       {lights.map((l, i) => (
-        <pointLight key={i} position={l.pos} intensity={35} distance={0} decay={2} color={l.color} />
+        <pointLight key={i} position={l.pos} intensity={55} distance={0} decay={2} color={l.color} />
       ))}
     </>
   );
@@ -359,7 +361,7 @@ export default function Honor3DGallery({ students }: { students: HonorStudentDat
         <color attach="background" args={["#04060d"]} />
         <ambientLight intensity={0.25} />
         {/* Ánh sáng bầu trời: đỏ ấm bên trên + xanh lạnh bên dưới (tông Đoàn) */}
-        <hemisphereLight args={["#c0c8ff", "#2a0808", 0.45]} />
+        <hemisphereLight args={["#c0c8ff", "#2a0808", 0.6]} />
         {quality === "high" && <QualityGuard onTooSlow={handleTooSlow} />}
         <AdaptiveDpr pixelated />
         <WallWashLights radius={layout.radius} />

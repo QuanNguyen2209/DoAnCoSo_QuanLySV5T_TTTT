@@ -219,15 +219,25 @@ export function createBandTexture(text: string) {
   ctx.fillRect(0, 0, 2048, 10);
   ctx.fillRect(0, 118, 2048, 10);
   // Ngôi sao nhỏ trang trí
-  for (let sx = 80; sx < 2048; sx += 400) {
+  for (let sx = 280; sx < 2048; sx += 400) {
     drawStar(ctx, sx, 64, 18, "rgba(255,204,0,0.5)");
   }
-  // Chữ
-  ctx.font = `800 60px ${FONT}`;
+  // Chữ: thu nhỏ cỡ chữ nếu quá dài để 2 lần lặp liền nhau không dính chữ
+  let size = 60;
+  ctx.font = `800 ${size}px ${FONT}`;
+  const maxW = 2048 - 160;
+  const w = ctx.measureText(text).width;
+  if (w > maxW) {
+    size = Math.floor(size * (maxW / w));
+    ctx.font = `800 ${size}px ${FONT}`;
+  }
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = goldGradient(ctx, 0, 24, 0, 104);
   ctx.fillText(text, 1024, 68);
+  // ngôi sao vàng ngăn cách ở chỗ nối giữa 2 lần lặp
+  drawStar(ctx, 0, 64, 20, "#FFCC00");
+  drawStar(ctx, 2048, 64, 20, "#FFCC00");
   return toTexture(c, [-5, 1]);
 }
 
